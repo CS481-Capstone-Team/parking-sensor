@@ -22,9 +22,8 @@ The Pico prints its posts over USB and `tools/bridge.py` forwards them to the se
 3. Close MicroPico's terminal (only one program can use the Pico's COM port).
 4. Keep magnets and metal away from the sensors, then from this folder run:
    ```
-   mpremote run main.py | python tools/bridge.py
+   python tools/bridge.py
    ```
-   Use Git Bash or cmd if the output lags in PowerShell.
 5. `Ctrl+C` stops both.
 
 The sensors calibrate at boot, so anything magnetic nearby during startup throws off detection.
