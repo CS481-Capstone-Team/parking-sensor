@@ -12,6 +12,7 @@ AP_SSID = "pico-sensor-1-hotspot"
 AP_PASSWORD = "picotime"
 SERVER_URL = "http://192.168.4.16:3000/api/sensor-data"  # first laptop to join the AP
 HEARTBEAT_MS = 10_000
+POST_TIMEOUT_S = 1  # caps how long a post can pause the readings
 
 
 def setup(i2c):
@@ -52,18 +53,27 @@ def start_ap():
     while not ap.active():
         time.sleep_ms(100)
     print("ap up:", AP_SSID, ap.ifconfig()[0])
+    return ap
 
 
 def send_heartbeat():
+    # with nobody on the AP, connecting blocks for a long time
+    if not ap.status("stations"):
+        print("heartbeat skipped: no one on the ap")
+        return
     try:
-        r = requests.post(SERVER_URL, json={"sensorId": SENSOR_ID, "battery": 100, "events": []})
+        r = requests.post(
+            SERVER_URL,
+            json={"sensorId": SENSOR_ID, "battery": 100, "events": []},
+            timeout=POST_TIMEOUT_S,
+        )
         print("heartbeat:", r.status_code)
         r.close()
     except OSError as e:
         print("heartbeat failed:", e)
 
 
-start_ap()
+ap = start_ap()
 
 read1 = setup(I2C(0, sda=Pin(16), scl=Pin(17), freq=400_000))
 read2 = setup(I2C(1, sda=Pin(18), scl=Pin(19), freq=400_000))
