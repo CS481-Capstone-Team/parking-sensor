@@ -1,9 +1,17 @@
 from machine import I2C, Pin
+import network
+import requests
 import struct
 import time
 
 QMC5883L = 0x0D
 HMC5883L = 0x1E
+
+SENSOR_ID = "sensor-1"
+AP_SSID = "pico-sensor-1-hotspot"
+AP_PASSWORD = "picotime"
+SERVER_URL = "http://192.168.4.16:3000/api/sensor-data"  # first laptop to join the AP
+HEARTBEAT_MS = 10_000
 
 
 def setup(i2c):
@@ -37,10 +45,36 @@ def setup(i2c):
     return read
 
 
+def start_ap():
+    ap = network.WLAN(network.AP_IF)
+    ap.config(ssid=AP_SSID, key=AP_PASSWORD)
+    ap.active(True)
+    while not ap.active():
+        time.sleep_ms(100)
+    print("ap up:", AP_SSID, ap.ifconfig()[0])
+
+
+def send_heartbeat():
+    try:
+        r = requests.post(SERVER_URL, json={"sensorId": SENSOR_ID, "battery": 100, "events": []})
+        print("heartbeat:", r.status_code)
+        r.close()
+    except OSError as e:
+        print("heartbeat failed:", e)
+
+
+start_ap()
+
 read1 = setup(I2C(0, sda=Pin(16), scl=Pin(17), freq=400_000))
 read2 = setup(I2C(1, sda=Pin(18), scl=Pin(19), freq=400_000))
 
+last_heartbeat = time.ticks_ms() - HEARTBEAT_MS
+
 while True:
+    if time.ticks_diff(time.ticks_ms(), last_heartbeat) >= HEARTBEAT_MS:
+        send_heartbeat()
+        last_heartbeat = time.ticks_ms()
+
     x1, y1, z1 = read1()
     x2, y2, z2 = read2()
     print("#1 x={:6d} y={:6d} z={:6d} | #2 x={:6d} y={:6d} z={:6d}".format(x1, y1, z1, x2, y2, z2))
