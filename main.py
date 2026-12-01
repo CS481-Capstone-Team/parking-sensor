@@ -2,6 +2,7 @@ from machine import I2C, Pin
 import math
 import network
 import requests
+import rp2
 import struct
 import time
 
@@ -105,13 +106,21 @@ rest2 = calibrate(read2)
 print("rest #1:", rest1, "rest #2:", rest2)
 
 last_heartbeat = time.ticks_ms() - HEARTBEAT_MS
+button_was_down = False
 
 while True:
     if time.ticks_diff(time.ticks_ms(), last_heartbeat) >= HEARTBEAT_MS:
         send_heartbeat()
         last_heartbeat = time.ticks_ms()
 
+    # FOR DEBUGGING PURPOSES: marks the start and end of a test pass in the log
+    # print once per press, not every loop while held
+    button_down = rp2.bootsel_button()
+    if button_down and not button_was_down:
+        print("BUTTON t={}".format(time.ticks_ms()))
+    button_was_down = button_down
+
     d1 = deviation(read1(), rest1)
     d2 = deviation(read2(), rest2)
-    print("#1 {:6.0f} | #2 {:6.0f}".format(d1, d2))
-    time.sleep_ms(500)
+    print("t={} #1 {:6.0f} | #2 {:6.0f}".format(time.ticks_ms(), d1, d2))
+    time.sleep_ms(20)
