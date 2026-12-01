@@ -1,4 +1,5 @@
 from machine import I2C, Pin
+import math
 import network
 import requests
 import struct
@@ -13,6 +14,8 @@ AP_PASSWORD = "picotime"
 SERVER_URL = "http://192.168.4.16:3000/api/sensor-data"  # first laptop to join the AP
 HEARTBEAT_MS = 10_000
 POST_TIMEOUT_S = 1  # caps how long a post can pause the readings
+CALIBRATION_SAMPLES = 50
+CALIBRATION_INTERVAL_MS = 20
 
 
 def setup(i2c):
@@ -44,6 +47,25 @@ def setup(i2c):
     print("using", hex(addr))
     time.sleep_ms(100)  # wait for first conversion
     return read
+
+
+def calibrate(read):
+    # keep magnets away during boot, or the resting value is off
+    sx = sy = sz = 0
+    for sample in range(CALIBRATION_SAMPLES):
+        x, y, z = read()
+        sx += x
+        sy += y
+        sz += z
+        time.sleep_ms(CALIBRATION_INTERVAL_MS)
+    n = CALIBRATION_SAMPLES
+    return sx / n, sy / n, sz / n
+
+
+def deviation(reading, rest):
+    x, y, z = reading
+    rx, ry, rz = rest
+    return math.sqrt((x - rx) ** 2 + (y - ry) ** 2 + (z - rz) ** 2)
 
 
 def start_ap():
@@ -78,6 +100,10 @@ ap = start_ap()
 read1 = setup(I2C(0, sda=Pin(16), scl=Pin(17), freq=400_000))
 read2 = setup(I2C(1, sda=Pin(18), scl=Pin(19), freq=400_000))
 
+rest1 = calibrate(read1)
+rest2 = calibrate(read2)
+print("rest #1:", rest1, "rest #2:", rest2)
+
 last_heartbeat = time.ticks_ms() - HEARTBEAT_MS
 
 while True:
@@ -85,7 +111,7 @@ while True:
         send_heartbeat()
         last_heartbeat = time.ticks_ms()
 
-    x1, y1, z1 = read1()
-    x2, y2, z2 = read2()
-    print("#1 x={:6d} y={:6d} z={:6d} | #2 x={:6d} y={:6d} z={:6d}".format(x1, y1, z1, x2, y2, z2))
+    d1 = deviation(read1(), rest1)
+    d2 = deviation(read2(), rest2)
+    print("#1 {:6.0f} | #2 {:6.0f}".format(d1, d2))
     time.sleep_ms(500)
