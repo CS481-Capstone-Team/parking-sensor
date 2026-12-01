@@ -1,4 +1,5 @@
 from machine import I2C, Pin
+import json
 import math
 import network
 import requests
@@ -8,6 +9,10 @@ import time
 
 QMC5883L = 0x0D
 HMC5883L = 0x1E
+
+# True: print posts over USB for tools/bridge.py to forward; False: post over the wifi AP
+USE_BRIDGE = True
+BRIDGE_PREFIX = "POST "  # must match tools/bridge.py
 
 SENSOR_ID = "sensor-1"
 AP_SSID = "pico-sensor-1-hotspot"
@@ -20,6 +25,9 @@ CALIBRATION_INTERVAL_MS = 20
 TRIGGER_LEVEL = 300  # deviation above this means something is over the sensor
 RELEASE_LEVEL = 150  # lower than trigger, so small dips mid-pass don't release
 RELEASE_HOLD_MS = 1000  # must stay below release this long to count as gone
+SENSOR_SPACING_M = 0.205  # distance between the two sensors, used for speed
+IN_STARTS_AT_1 = True  # True: #1 triggering first means "in"; flip if mounted the other way
+MAX_EVENTS = 50  # oldest events are dropped past this if the server can't be reached
 
 
 def setup(i2c):
@@ -123,24 +131,50 @@ def start_ap():
     return ap
 
 
+def make_event(t1, t2):
+    # t1, t2: when #1 and #2 triggered; None if that sensor never did
+    # returns None when direction can't be told
+    if t1 is None or t2 is None:
+        return None
+    dt = time.ticks_diff(t2, t1)  # positive: #1 triggered first
+    if dt == 0:
+        return None
+    first_is_1 = dt > 0
+    return {
+        "t": t1 if first_is_1 else t2,
+        "direction": "in" if first_is_1 == IN_STARTS_AT_1 else "out",
+        "speed": round(SENSOR_SPACING_M * 1000 / abs(dt), 2),
+    }
+
+
 def send_heartbeat():
+    # the server turns ageMs back into a datetime, so the pico never needs a clock
+    now = time.ticks_ms()
+    events = [
+        {"ageMs": time.ticks_diff(now, e["t"]), "direction": e["direction"], "speed": e["speed"]}
+        for e in pending_events
+    ]
+    payload = {"sensorId": SENSOR_ID, "battery": 100, "events": events}
+    if USE_BRIDGE:
+        print(BRIDGE_PREFIX + json.dumps(payload))
+        pending_events.clear()
+        return
     # with nobody on the AP, connecting blocks for a long time
-    if not ap.status("stations"):
+    if ap is None or not ap.status("stations"):
         print("heartbeat skipped: no one on the ap")
         return
     try:
-        r = requests.post(
-            SERVER_URL,
-            json={"sensorId": SENSOR_ID, "battery": 100, "events": []},
-            timeout=POST_TIMEOUT_S,
-        )
+        r = requests.post(SERVER_URL, json=payload, timeout=POST_TIMEOUT_S)
         print("heartbeat:", r.status_code)
+        # keep the events for the next heartbeat unless the server took them
+        if 200 <= r.status_code < 300:
+            pending_events.clear()
         r.close()
     except OSError as e:
         print("heartbeat failed:", e)
 
 
-ap = start_ap()
+ap = None if USE_BRIDGE else start_ap()
 
 read1 = setup(I2C(0, sda=Pin(16), scl=Pin(17), freq=400_000))
 read2 = setup(I2C(1, sda=Pin(18), scl=Pin(19), freq=400_000))
@@ -154,6 +188,7 @@ button_was_down = False
 detector1 = Detector("#1")
 detector2 = Detector("#2")
 pass_active = False
+pending_events = []
 
 while True:
     if time.ticks_diff(time.ticks_ms(), last_heartbeat) >= HEARTBEAT_MS:
@@ -177,6 +212,16 @@ while True:
     elif pass_active:
         pass_active = False
         print("PASS #2 t={} #1 t={}".format(detector2.trigger_ms, detector1.trigger_ms))
+        event = make_event(detector1.trigger_ms, detector2.trigger_ms)
+        if event is None:
+            print("pass dropped: direction unknown")
+        else:
+            print("event:", event["direction"], event["speed"], "m/s")
+            pending_events.append(event)
+            if len(pending_events) > MAX_EVENTS:
+                pending_events.pop(0)
+            # send right away instead of waiting for the next heartbeat
+            last_heartbeat = time.ticks_add(now, -HEARTBEAT_MS)
         detector1.trigger_ms = None
         detector2.trigger_ms = None
 
