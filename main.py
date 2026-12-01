@@ -18,7 +18,7 @@ SENSOR_ID = "sensor-1"
 AP_SSID = "pico-sensor-1-hotspot"
 AP_PASSWORD = "picotime"
 SERVER_URL = "http://192.168.4.16:3000/api/sensor-data"  # first laptop to join the AP
-HEARTBEAT_MS = 10_000
+HEARTBEAT_MS = 5_000
 POST_TIMEOUT_S = 1  # caps how long a post can pause the readings
 CALIBRATION_SAMPLES = 50
 CALIBRATION_INTERVAL_MS = 20
@@ -220,8 +220,6 @@ while True:
             pending_events.append(event)
             if len(pending_events) > MAX_EVENTS:
                 pending_events.pop(0)
-            # send right away instead of waiting for the next heartbeat
-            last_heartbeat = time.ticks_add(now, -HEARTBEAT_MS)
         detector1.trigger_ms = None
         detector2.trigger_ms = None
 
