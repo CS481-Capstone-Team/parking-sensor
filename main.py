@@ -17,6 +17,9 @@ HEARTBEAT_MS = 10_000
 POST_TIMEOUT_S = 1  # caps how long a post can pause the readings
 CALIBRATION_SAMPLES = 50
 CALIBRATION_INTERVAL_MS = 20
+TRIGGER_LEVEL = 300  # deviation above this means something is over the sensor
+RELEASE_LEVEL = 150  # lower than trigger, so small dips mid-pass don't release
+RELEASE_HOLD_MS = 1000  # must stay below release this long to count as gone
 
 
 def setup(i2c):
@@ -69,6 +72,47 @@ def deviation(reading, rest):
     return math.sqrt((x - rx) ** 2 + (y - ry) ** 2 + (z - rz) ** 2)
 
 
+class Detector:
+    # Watches one magnetometer and decides when something is over it.
+    # Triggers when the deviation rises above TRIGGER_LEVEL.
+    # Releases only after the deviation stays below RELEASE_LEVEL for RELEASE_HOLD_MS.
+
+    def __init__(self, name):
+        # name is only used in the printed lines, e.g. "#1"
+        self.name = name
+        # True while something is over the sensor
+        self.triggered = False
+        # tick when the sensor last triggered; kept until the pass ends so direction can use it
+        self.trigger_ms = None
+        # tick when the deviation first dropped below RELEASE_LEVEL; None while it's above
+        self.below_since = None
+
+    def update(self, d, now):
+        # d is the deviation from the resting value, now is the current tick
+
+        if not self.triggered:
+            # nothing over the sensor yet: check whether something just arrived
+            if d > TRIGGER_LEVEL:
+                # something arrived: remember when, and start a fresh release countdown
+                self.triggered = True
+                self.trigger_ms = now
+                self.below_since = None
+                print("{} triggered t={}".format(self.name, now))
+        elif d < RELEASE_LEVEL:
+            # triggered, and the deviation is low: it may be leaving, or just dipping mid-pass
+            if self.below_since is None:
+                # first low reading: start the countdown
+                self.below_since = now
+            elif time.ticks_diff(now, self.below_since) >= RELEASE_HOLD_MS:
+                # low for long enough: it's really gone
+                self.triggered = False
+                # report when it first dropped low, not when the countdown finished
+                print("{} released t={}".format(self.name, self.below_since))
+        else:
+            # triggered, and the deviation is high again: it was only a dip, cancel the countdown
+            self.below_since = None
+
+
 def start_ap():
     ap = network.WLAN(network.AP_IF)
     ap.config(ssid=AP_SSID, key=AP_PASSWORD)
@@ -107,6 +151,9 @@ print("rest #1:", rest1, "rest #2:", rest2)
 
 last_heartbeat = time.ticks_ms() - HEARTBEAT_MS
 button_was_down = False
+detector1 = Detector("#1")
+detector2 = Detector("#2")
+pass_active = False
 
 while True:
     if time.ticks_diff(time.ticks_ms(), last_heartbeat) >= HEARTBEAT_MS:
@@ -120,7 +167,17 @@ while True:
         print("BUTTON t={}".format(time.ticks_ms()))
     button_was_down = button_down
 
-    d1 = deviation(read1(), rest1)
-    d2 = deviation(read2(), rest2)
-    print("t={} #1 {:6.0f} | #2 {:6.0f}".format(time.ticks_ms(), d1, d2))
+    now = time.ticks_ms()
+    detector1.update(deviation(read1(), rest1), now)
+    detector2.update(deviation(read2(), rest2), now)
+
+    # a pass lasts from the first trigger until both sensors are released
+    if detector1.triggered or detector2.triggered:
+        pass_active = True
+    elif pass_active:
+        pass_active = False
+        print("PASS #2 t={} #1 t={}".format(detector2.trigger_ms, detector1.trigger_ms))
+        detector1.trigger_ms = None
+        detector2.trigger_ms = None
+
     time.sleep_ms(20)
