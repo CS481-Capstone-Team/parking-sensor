@@ -26,7 +26,6 @@ TRIGGER_LEVEL = 300  # deviation above this means something is over the sensor
 RELEASE_LEVEL = 150  # lower than trigger, so small dips mid-pass don't release
 RELEASE_HOLD_MS = 1000  # must stay below release this long to count as gone
 SENSOR_SPACING_M = 0.205  # distance between the two sensors, used for speed
-IN_STARTS_AT_1 = True  # True: #1 triggering first means "in"; flip if mounted the other way
 MAX_EVENTS = 50  # oldest events are dropped past this if the server can't be reached
 BLINK_MS = 200  # how long the onboard led stays on after a car is detected
 
@@ -143,7 +142,7 @@ def make_event(t1, t2):
     first_is_1 = dt > 0
     return {
         "t": t1 if first_is_1 else t2,
-        "direction": "in" if first_is_1 == IN_STARTS_AT_1 else "out",
+        "direction": "AB" if first_is_1 else "BA",  # A is #1, B is #2
         "speed": round(SENSOR_SPACING_M * 1000 / abs(dt), 2),
     }
 

@@ -37,9 +37,9 @@ Passes are stored on the Pico and sent together with the next heartbeat, every 5
 {
   "sensorId": "sensor-1",
   "battery": 100,
-  "events": [{ "ageMs": 4200, "direction": "in", "speed": 0.45 }]
+  "events": [{ "ageMs": 4200, "direction": "AB", "speed": 0.45 }]
 }
 ```
 - `ageMs`: how long ago the pass happened; the server turns it into a datetime.
-- `direction`: `in` when sensor #1 triggers first; flip `IN_STARTS_AT_1` if mounted the other way.
+- `direction`: `AB` when sensor #1 (A) triggers first, `BA` when #2 (B) does. Which one counts as in is set per pool on the dashboard.
 - `speed`: m/s, from the sensor spacing and the time between triggers.
