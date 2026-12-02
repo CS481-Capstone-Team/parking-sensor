@@ -25,6 +25,7 @@ CALIBRATION_INTERVAL_MS = 20
 TRIGGER_LEVEL = 300  # deviation above this means something is over the sensor
 RELEASE_LEVEL = 150  # lower than trigger, so small dips mid-pass don't release
 RELEASE_HOLD_MS = 1000  # must stay below release this long to count as gone
+MAX_PASS_MS = 10_000  # triggered longer than this means the resting value shifted, not a car
 SENSOR_SPACING_M = 0.205  # distance between the two sensors, used for speed
 MAX_EVENTS = 50  # oldest events are dropped past this if the server can't be reached
 BLINK_MS = 200  # how long the onboard led stays on after a car is detected
@@ -120,6 +121,19 @@ class Detector:
             # triggered, and the deviation is high again: it was only a dip, cancel the countdown
             self.below_since = None
 
+    def unstick(self, rest, reading, now):
+        # a strong field (e.g. a magnet) can shift a sensor's resting value for good, leaving it
+        # stuck between the release and trigger levels so no pass ever ends.
+        # past MAX_PASS_MS, take the current reading as the new rest and drop the pass.
+        # returns the resting value to use from now on.
+        if not self.triggered or time.ticks_diff(now, self.trigger_ms) <= MAX_PASS_MS:
+            return rest
+        print("{} stuck, new rest {} t={}".format(self.name, reading, now))
+        self.triggered = False
+        self.trigger_ms = None
+        self.below_since = None
+        return reading
+
 
 def start_ap():
     ap = network.WLAN(network.AP_IF)
@@ -163,15 +177,19 @@ def send_heartbeat():
     if ap is None or not ap.status("stations"):
         print("heartbeat skipped: no one on the ap")
         return
+    # catch everything: requests raises ValueError when the connection closes before
+    # a reply (e.g. a wifi hiccup), and an uncaught error would stop the whole loop
     try:
         r = requests.post(SERVER_URL, json=payload, timeout=POST_TIMEOUT_S)
-        print("heartbeat:", r.status_code)
-        # keep the events for the next heartbeat unless the server took them
-        if 200 <= r.status_code < 300:
-            pending_events.clear()
-        r.close()
-    except OSError as e:
-        print("heartbeat failed:", e)
+        try:
+            print("heartbeat:", r.status_code)
+            # keep the events for the next heartbeat unless the server took them
+            if 200 <= r.status_code < 300:
+                pending_events.clear()
+        finally:
+            r.close()
+    except Exception as e:
+        print("heartbeat failed:", repr(e))
 
 
 ap = None if USE_BRIDGE else start_ap()
@@ -206,8 +224,12 @@ while True:
     button_was_down = button_down
 
     now = time.ticks_ms()
-    detector1.update(deviation(read1(), rest1), now)
-    detector2.update(deviation(read2(), rest2), now)
+    reading1 = read1()
+    reading2 = read2()
+    detector1.update(deviation(reading1, rest1), now)
+    detector2.update(deviation(reading2, rest2), now)
+    rest1 = detector1.unstick(rest1, reading1, now)
+    rest2 = detector2.unstick(rest2, reading2, now)
 
     # a pass lasts from the first trigger until both sensors are released
     if detector1.triggered or detector2.triggered:
