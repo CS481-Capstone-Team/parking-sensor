@@ -28,6 +28,7 @@ RELEASE_HOLD_MS = 1000  # must stay below release this long to count as gone
 SENSOR_SPACING_M = 0.205  # distance between the two sensors, used for speed
 IN_STARTS_AT_1 = True  # True: #1 triggering first means "in"; flip if mounted the other way
 MAX_EVENTS = 50  # oldest events are dropped past this if the server can't be reached
+BLINK_MS = 200  # how long the onboard led stays on after a car is detected
 
 
 def setup(i2c):
@@ -189,6 +190,9 @@ detector1 = Detector("#1")
 detector2 = Detector("#2")
 pass_active = False
 pending_events = []
+led = Pin("LED", Pin.OUT)
+led.off()
+led_off_at = None  # tick when the led should turn off; None while it's off
 
 while True:
     if time.ticks_diff(time.ticks_ms(), last_heartbeat) >= HEARTBEAT_MS:
@@ -220,7 +224,14 @@ while True:
             pending_events.append(event)
             if len(pending_events) > MAX_EVENTS:
                 pending_events.pop(0)
+            # turn the led on here, the loop turns it off later so nothing waits
+            led.on()
+            led_off_at = time.ticks_add(time.ticks_ms(), BLINK_MS)
         detector1.trigger_ms = None
         detector2.trigger_ms = None
+
+    if led_off_at is not None and time.ticks_diff(time.ticks_ms(), led_off_at) >= 0:
+        led.off()
+        led_off_at = None
 
     time.sleep_ms(20)
