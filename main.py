@@ -11,7 +11,7 @@ QMC5883L = 0x0D
 HMC5883L = 0x1E
 
 # True: print posts over USB for tools/bridge.py to forward; False: post over the wifi AP
-USE_BRIDGE = True
+USE_BRIDGE = False
 BRIDGE_PREFIX = "POST "  # must match tools/bridge.py
 
 SENSOR_ID = "sensor-1"
